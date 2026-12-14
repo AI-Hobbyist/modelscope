@@ -2,7 +2,25 @@
 
 依据 AI-Hobbyist/modelscope 的 master 提交 `d5e038e15ac9166ba23091c07265b165b8b5543e`、ModelScope 1.40.3 和 modelscope-hub 0.7.3。本文根据源码整理，未向 ModelScope 发起在线请求。示例展示 SDK 的构造方式，服务端返回、权限和跳转仍需联调。
 
-## 1. 先列仓库，再列文件
+## 1. 挂载方式与可选鉴权
+
+**公开仓库只需填写仓库链接。** 建议驱动将 `repo_url` 和 `api_token` 分开配置。链接决定挂载哪个仓库，Token 决定使用哪个身份访问。两种身份共用同一个挂载入口。
+
+### 直接挂载仓库链接
+
+| repo_url 示例 | 解析结果 | 挂载根目录 |
+|---|---|---|
+| `https://modelscope.cn/models/Qwen/Qwen2.5-7B-Instruct` | 模型 `Qwen/Qwen2.5-7B-Instruct` | 该模型的文件和子目录 |
+| `https://www.modelscope.cn/datasets/AI-ModelScope/Alpaca-GPT4-Data-Zh` | 数据集 `AI-ModelScope/Alpaca-GPT4-Data-Zh` | 该数据集的文件和子目录 |
+
+1. 解析 HTTPS 仓库首页链接，从路径 `/{models或datasets}/{owner}/{name}` 提取类型、所有者和仓库名，无需重复填写。允许末尾斜杠，忽略查询和片段。只接受 `modelscope.cn` 和 `www.modelscope.cn`，拒绝带用户信息、非默认端口、路径穿越或额外路径段的链接。使用可信 API 地址重新构造请求。
+2. **Token 留空** 时跳过登录和 `/users/me`，列目录和下载都不带 Authorization 或 Cookie，也不继承服务器上的其他账号凭据。若仓库要求登录或审批，提示用户配置有权访问的 Token。
+3. **填写 Token** 时按第 5 节验证身份，再以该身份读仓库。公开仓库同样允许填写 Token。清空后应清除原有会话和缓存，恢复匿名访问。
+4. 直接调用第 3 节的文件树接口，默认版本为 `master`，可用 `revision` 覆盖。挂载点直接展示仓库内容，跳过第 2 节的搜索和列表分页。文件下载见第 4 节。
+
+### 按用户或组织浏览多个仓库
+
+未填写 `repo_url` 时可按配置的 owner 列表浏览，Token 同样选填。若同时配置链接和 owner 列表，建议优先使用链接，仅展示指定仓库。
 
 这两层都用 **GET，无 JSON 请求体**。新版 OpenAPI 负责发现仓库，旧版 API 负责浏览文件和下载。两组接口的参数大小写不同。以下采用独立 Hub SDK 默认地址 `https://modelscope.cn`，建议允许配置站点地址。
 
@@ -15,7 +33,7 @@
 | `/models/Qwen/Qwen2.5-7B-Instruct/` | 浏览仓库根目录 | 旧版文件列表 |
 | 仓库内的文件 | 获取下载地址 | 旧版下载接口 |
 
-建议第一版允许指定一个或多个 owner，也允许直接挂载已知的 `owner/name`。后者可以跳过搜索索引。全站搜索有结果窗口限制，不能保证用翻页列完所有仓库。
+全站搜索有结果窗口限制，不能保证用翻页列完所有仓库。
 
 ## 2. 获取模型和数据集列表
 
@@ -74,7 +92,7 @@ GET /api/v1/datasets/{owner}/{name}/repo?Revision=master&FilePath=data%2Ftrain.j
 
 Go 实现中分别对 owner、name 做路径段转义，用 `url.Values.Encode()` 编码 Revision 和完整 FilePath，避免中文、空格、加号或井号破坏链接。下载使用仓库相对路径，不带 AList 虚拟前缀。
 
-## 5. ModelScope 鉴权与 AList 访问控制
+## 5. 可选的 ModelScope 鉴权与 AList 访问控制
 
 **可以支持 API Token 鉴权。** 建议每个挂载配置一个可选的 `api_token` 密钥字段，优先使用只读令牌。留空时匿名访问公开资源，填写后由 AList 服务端以令牌所属账号访问。普通列表、文件树和下载无需先执行登录请求，也无需用户复制浏览器 Cookie。
 
@@ -122,6 +140,7 @@ Cookie: m_session_id=<token>
 4. 区分无权限、仓库不存在和限流。按账号、类型、仓库、版本、目录及查询条件隔离缓存。验证匿名用户无法读到私有目录或链接。
 
 5. 用匿名、无效令牌、已获授权的只读令牌分别测试同一私有仓库。验证身份、列目录、下载小文件三个步骤，并确认换令牌后旧缓存无法读取。再用无挂载权限的 AList 账号检查目录和下载入口。
+6. 分别粘贴公开模型和数据集的首页链接，留空 Token，检查挂载根目录和小文件下载。确认未调用身份、登录或仓库搜索接口，请求中没有凭据。再为同一链接添加并移除 Token，核对身份切换和缓存清理。
 
 ## 7. 源码定位
 
